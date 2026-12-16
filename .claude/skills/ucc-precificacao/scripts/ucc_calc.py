@@ -17,8 +17,8 @@ Uso:
     # preço DERIVADO do custo, na faixa tributária marginal certa:
     python3 ucc_calc.py --cpfs 12000 --regua 4 --wa 1 --sms 2 --alvo 20 --receita-base 62500
 
-⚠️ O degrau tributário é da PESSOA JURÍDICA. Sem `--receita-base` o contrato é avaliado
-   sozinho e, se a Coral já fatura acima de R$ 62.500/mês, o preço sai ~5,3% barato demais.
+⚠️ Imposto = 6,55% sobre a nota (ISS + PIS + COFINS), sem degrau desde 16/12/2026.
+   `--receita-base` segue aceito e só volta a mudar o preço se o regime voltar a ter degrau.
 """
 import argparse
 import pathlib
@@ -43,9 +43,14 @@ P = {
     "compart":        34_400.0, # TABELA total/mês
     "rateio_piso":    0.03,     # DECIDIDO
     "rateio_por_cpf": 1e-5,     # DECIDIDO — 1% a cada 1.000 CPFs
-    "tributo":        0.1633,   # TABELA — Lucro Presumido, faixa BASE
-    "teto_tributo":   62_500.0, # = teto_presumido ÷ presumido
-    "irpj_adic":      0.10,     # TABELA — adicional de IRPJ sobre o excedente
+    # Imposto da Coral sobre a NOTA: ISS 2,90% + PIS 0,65% + COFINS 3,00% = 6,55%.
+    # CSLL e IRPJ saem zerados na nota (regra do Gui, 29/10/2026; aplicada aqui em 16/12).
+    # Os 16,33% do Lucro Presumido e o adicional de IRPJ de 10% foram APOSENTADOS: o
+    # degrau some porque `irpj_adic` = 0, e a estrutura de `tributo_de` fica para o caso
+    # de o regime voltar a ter degrau.
+    "tributo":        0.0655,   # DECIDIDO — ISS + PIS + COFINS sobre a nota
+    "teto_tributo":   62_500.0, # sem efeito com irpj_adic = 0 (era o teto do Lucro Presumido)
+    "irpj_adic":      0.0,      # DECIDIDO — IRPJ zerado na nota (era 0,10)
     "presumido":      0.32,     # TABELA — presunção de lucro, serviços
     "teto_presumido": 20_000.0, # TABELA — lucro presumido/mês a partir do qual o adicional incide
     "ancora":         12_000.0, # DECIDIDO — posição humana + plataforma
@@ -1433,7 +1438,7 @@ def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=No
     if c["receita_base"]:
         A(f"- Receita que a Coral já fatura: **{br(c['receita_base'])}/mês** — este contrato é "
           "custeado na faixa tributária **marginal** em que ele de fato cai")
-    if c["receita"] + c["receita_base"] > P["teto_tributo"]:
+    if P["irpj_adic"] and c["receita"] + c["receita_base"] > P["teto_tributo"]:
         A("")
         A(f"> ⚠️ **DEGRAU TRIBUTÁRIO ATIVO.** Receita de {br(c['receita'])} sobre uma base de "
           f"{br(c['receita_base'])} passa dos {br(P['teto_tributo'])} em que os "
