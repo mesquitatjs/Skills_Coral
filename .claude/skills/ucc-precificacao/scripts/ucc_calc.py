@@ -41,7 +41,10 @@ P = {
     "email":          0.04,     # TABELA
     "crm_assento":    0.15,     # TABELA por CPF ativo
     "compart":        34_400.0, # TABELA total/mês
-    "rateio_piso":    0.03,     # DECIDIDO
+    # Rateio da infra compartilhada: 1% a cada 1.000 CPFs, com TETO de 3% (decisão do
+    # Gui, 16/12/2026, seguindo a planilha padrão de precificação do Robinho). Até 15/12
+    # era o contrário: PISO de 3% e crescimento até 100% do pool a 100.000 CPFs.
+    "rateio_teto":    0.03,     # DECIDIDO (16/12) — no máximo 3% do pool por contrato
     "rateio_por_cpf": 1e-5,     # DECIDIDO — 1% a cada 1.000 CPFs
     # Imposto da Coral sobre a NOTA: ISS 2,90% + PIS 0,65% + COFINS 3,00% = 6,55%.
     # CSLL e IRPJ saem zerados na nota (regra do Gui, 29/10/2026; aplicada aqui em 16/12).
@@ -319,17 +322,18 @@ def carregar_faixas(caminho, padrao):
 
 
 def rateio_de(cpfs):
-    """Fração do compartilhado que ESTE contrato paga.
+    """Fração do compartilhado que ESTE contrato paga: `min(3%; 1% a cada 1.000 CPFs)`.
 
-    ⛔ O teto de 100% não existia até 15/09/2026. `max(3%; 1% a cada 1.000 CPFs)` cresce
-    sem parar: a 200.000 CPFs um contrato sozinho pagaria R$ 68.800 de um pool de
-    R$ 34.400 — o dobro do que existe para ratear. Ninguém tinha cotado carteira desse
-    tamanho, então o furo nunca apareceu num número publicado; mas ele mora na fórmula, e
-    a fórmula é o que vai para a próxima cotação.
+    Desde 16/12/2026 (decisão do Gui, padrão da planilha de precificação do Robinho) o
+    3% é TETO. Até 15/12 era PISO, com a fração crescendo até 100% do pool a 100.000
+    CPFs (o teto de 100% tinha entrado em 15/09). O teto morde a partir de 3.000 CPFs,
+    então quase todo contrato paga R$ 1.032 por mês e o rateio por CPF CAI com a base.
 
-    O teto morde a partir de 100.000 CPFs, que é exatamente onde o rateio fecha o pool.
+    ⚠️ Com o teto, um contrato nunca cobre mais que 3% do pool: o compartilhado inteiro
+    só se paga com ~33 contratos de 3.000 CPFs ou mais. O resto é custo da PJ, que o
+    preço do contrato não enxerga (o mesmo ponto do custeio marginal × absorção total).
     """
-    return min(1.0, max(P["rateio_piso"], cpfs * P["rateio_por_cpf"]))
+    return min(P["rateio_teto"], cpfs * P["rateio_por_cpf"])
 
 
 def tributo_de(receita, base=0.0):
@@ -789,7 +793,7 @@ def calcular(cpfs, regua, wa, sms, email, telefones=1.0, realizacao=None, preco=
         modalidade=modalidade, var_fatura=var_fatura, base_trib=base_trib,
         fatura=fatura, efetivo=efetivo,
         rateio_frac=rateio_de(cpfs),
-        rateio_no_teto=cpfs * P["rateio_por_cpf"] > 1.0,
+        rateio_no_teto=cpfs * P["rateio_por_cpf"] >= P["rateio_teto"],
         # o que o credor paga HOJE é a âncora que vale; sem isso, a genérica
         ancora=(ancora if ancora else P["ancora"]), ancora_propria=bool(ancora),
         **_restricao(preco, u, (ancora if ancora else P["ancora"]),
@@ -820,7 +824,7 @@ def calcular(cpfs, regua, wa, sms, email, telefones=1.0, realizacao=None, preco=
         degrau_custo=(P["bot"]
                       + ((custo_medido - capacidade) / cpfs if cpfs else 0.0)
                       + (P["rateio_por_cpf"] * P["compart"]
-                         if P["rateio_piso"] < cpfs * P["rateio_por_cpf"] < 1.0 else 0.0)),
+                         if cpfs * P["rateio_por_cpf"] < P["rateio_teto"] else 0.0)),
     )
 
 
@@ -1083,12 +1087,11 @@ def curva_volume(tamanhos=None, **kw):
     É a curva que responde "e se forem 40 mil CPFs?" — a pergunta que aparece em toda
     negociação e que era respondida no olho.
 
-    ⛔ **O que ela mostra é que não há ganho de escala.** Acima de 3.000 CPFs o rateio do
-    compartilhado é R$ 0,344 por CPF, CONSTANTE, porque `max(3%; 1% a cada 1.000)` cresce
-    junto com a base — ele não dilui. O único trecho com ganho real é abaixo de 3.000, onde
-    o piso de 3% é maior que o proporcional. Daí para cima o preço por CPF SOBE, porque o
-    degrau de IRPJ entra. Quem conceder desconto por volume está concedendo margem, não
-    repassando diluição.
+    Desde 16/12/2026 o rateio tem TETO de 3% (R$ 1.032/mês), então acima de 3.000 CPFs
+    ele DILUI: R$ 0,344 por CPF a 3.000, R$ 0,103 a 10.000, R$ 0,010 a 100.000. É o único
+    ganho de escala do modelo, e é pequeno — o grosso do custo (bot, telecom, mensageria,
+    assento) é por unidade ou por CPF e não dilui. Desconto por volume acima do que esta
+    curva mostra é margem entregue.
     """
     tamanhos = tamanhos or (2_500, 5_000, 10_000, 20_000, 40_000, 60_000, 100_000)
     k = dict(kw)
@@ -1416,12 +1419,6 @@ def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=No
             "carteira × meta sobre uma linha vazia produzia recuperação em cima de custo "
             "zero. Ou o CPF está noutra faixa, ou o saldo foi digitado errado — confira "
             "antes de levar o número.")
-    if c["rateio_no_teto"]:
-        A("")
-        A(f"> ⚠️ **Rateio no teto.** Esta carteira sozinha cobre os "
-          f"{br(P['compart'])} do compartilhado inteiro. A fração cresce 1% a cada 1.000 "
-          f"CPFs e está **limitada a 100%** — acima de {num(100_000)} CPFs o contrato não "
-          f"paga mais do que existe para ratear.")
     if c["regua_extrapolada"]:
         e = c["regua_extrapolada"]
         A("")
@@ -1907,7 +1904,7 @@ def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=No
           "pode ser menor, porque a variável acompanha a execução.")
     if curva:
         A("")
-        S("Preço por volume — e por que não há desconto de escala")
+        S("Preço por volume — quanto o rateio dilui")
         A("")
         A("| CPFs | UCCs | Custo | Preço/unidade | Preço/CPF | Rateio/CPF |")
         A("|--:|--:|--:|--:|--:|--:|")
@@ -1915,12 +1912,11 @@ def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=No
             A(f"| {num(l['cpfs'])} | {l['uccs']} | {br(l['custo'])} | {br(l['preco'])} | "
               f"R$ {num(l['por_cpf'], 2)} | R$ {num(l['rateio_por_cpf'], 3)} |")
         A("")
-        A("> ⛔ **O rateio do compartilhado NÃO dilui.** Acima de 3.000 CPFs ele é "
-          "**R$ 0,344 por CPF, constante**, porque `max(3%; 1% a cada 1.000 CPFs)` cresce na "
-          "mesma proporção da base. O único trecho com ganho real é abaixo de 3.000, onde o "
-          "piso de 3% é maior que o proporcional; daí para cima o preço por CPF **sobe**, "
-          "porque o degrau de IRPJ entra. Desconto por volume concedido aqui é margem "
-          "entregue, não diluição repassada.")
+        A("> O rateio do compartilhado tem **teto de 3%** do pool (desde 16/12/2026), então "
+          "acima de 3.000 CPFs ele **dilui**: o contrato paga no máximo "
+          f"{br(P['rateio_teto'] * P['compart'])} por mês, qualquer que seja a base. É o único "
+          "ganho de escala do modelo; bot, telecom, mensageria e assento não diluem. Desconto "
+          "por volume acima do que esta tabela mostra é margem entregue.")
     if torn:
         A("")
         S("O que mais move a margem")
@@ -2541,7 +2537,7 @@ def registro(c, cliente="—", modalidade="fixo", quando=None, decisao=None):
     A("| Parâmetro | Valor |")
     A("|---|--:|")
     for k in ("tam_ucc", "preco_tabela", "bot", "coef_telecom", "wa", "sms", "email",
-              "crm_assento", "compart", "rateio_piso", "tributo", "ancora", "teto_por_real"):
+              "crm_assento", "compart", "rateio_teto", "tributo", "ancora", "teto_por_real"):
         if k in P:
             A(f"| `{k}` | {num(P[k], 4).rstrip('0').rstrip(',') if P[k] < 1 else num(P[k])} |")
     A(f"| realização da régua | {' · '.join(f'{r}→{v*100:.0f}%' for r, v in REALIZACAO.items())} |")
@@ -2590,7 +2586,9 @@ def reler(caminho):
 
     # 1) parâmetros que se moveram
     antes, agora = reg["parametros"], {k: P[k] for k in sorted(P)}
-    movidos = [(k, antes[k], agora[k]) for k in sorted(set(antes) | set(agora))
+    # .get nas duas pontas: parâmetro que nasceu ou morreu depois da cotação (ex.:
+    # `rateio_piso` → `rateio_teto` em 16/12) é justamente o que a releitura tem de mostrar
+    movidos = [(k, antes.get(k), agora.get(k)) for k in sorted(set(antes) | set(agora))
                if antes.get(k) != agora.get(k)]
     A("")
     A("## Parâmetros")
