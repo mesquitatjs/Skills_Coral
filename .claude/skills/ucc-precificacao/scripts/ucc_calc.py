@@ -265,6 +265,68 @@ def colchao_de_regime(mat=None):
     return 1.0 - maturacao_de(mat, 0)[0]
 
 
+# ── cadência de texto MEDIDA por faixa (16/12/2026) ─────────────────────────────────────────
+# Medida na Bull, 06/10 a 15/12/2026, só prospecção (projetos_coral/comercial/INVENTARIO_Dados_Canais_Texto.md §4,
+# sondas principia-acionamento _q_canais_texto_faixa.py e _q_wa_ativo_conferencia.py). Regra: o canal entra na faixa
+# quando o acordo DIRETO (entrada no WhatsApp ou resposta em 24 h, acordo em 24 h) já paga a mensagem, ou seja,
+# custo por R$ pago <= 1. Entrando, a cadência é a que a Bull praticou (entregues por caso/mês), que é a dose que
+# produziu aquele retorno. SMS e RCS entram juntos (o `sms` do motor é o RCS desde 10/12). WhatsApp ativo a preço
+# da Meta (P["wa"]), não o custo da plataforma. É ATRIBUIÇÃO: o efeito indireto (pagar pelo canal do credor depois
+# de receber texto) não está aqui e só um grupo sem mensagem mede.
+#   ate: maior atraso da faixa · cpr_*: custo por R$ pago direto medido (None = sem pagamento no período)
+CADENCIA_MEDIDA = [
+    dict(ate=30,  wa=1.4, sms=6.2, email=0.0, cpr_sms=0.61, cpr_wa=0.05),
+    dict(ate=60,  wa=1.3, sms=0.0, email=0.0, cpr_sms=4.60, cpr_wa=0.07),
+    dict(ate=90,  wa=1.2, sms=0.0, email=0.0, cpr_sms=2.25, cpr_wa=0.25),
+    dict(ate=120, wa=1.2, sms=0.0, email=0.0, cpr_sms=3.81, cpr_wa=0.32),
+    dict(ate=180, wa=1.1, sms=0.0, email=0.0, cpr_sms=9.27, cpr_wa=0.43),
+    dict(ate=360, wa=1.0, sms=0.0, email=0.0, cpr_sms=4.29, cpr_wa=None),
+]
+# e-mail: entrada de 0,2 a 0,6 por mil e quase nenhum acordo em todas as faixas, com custo de R$ 0,04 de tabela
+# no motor → fica fora. Na operação ele sai de graça e pode seguir como presença; não é ele que move o preço.
+
+
+def _ate_da_faixa(nome):
+    """Maior atraso (dias) que o NOME da faixa cobre: '<30' 30 · '01-30' 30 · '211-360' 360 · '>360'/'360+' None
+    (acima do último ponto medido). Devolve False quando o nome não tem número."""
+    import re
+    n = [int(x) for x in re.findall(r"\d+", str(nome))]
+    if not n:
+        return False
+    t = str(nome).strip()
+    if t.startswith(">") or t.endswith("+"):
+        return None
+    return max(n)
+
+
+def cadencia_medida(nome):
+    """Cadência sugerida para a faixa `nome`: dict(wa, sms, email, linha, procedencia)."""
+    ate = _ate_da_faixa(nome)
+    if ate is False:
+        raise SystemExit(f"⛔ --cadencia-medida: não sei o atraso da faixa '{nome}' (o nome precisa ter os dias)")
+    if ate is not None:
+        for l in CADENCIA_MEDIDA:
+            if ate <= l["ate"]:
+                return dict(wa=l["wa"], sms=l["sms"], email=l["email"], linha=l,
+                            procedencia="MEDIDO na Bull (atribuição)")
+    l = CADENCIA_MEDIDA[-1]
+    return dict(wa=l["wa"], sms=l["sms"], email=l["email"], linha=l,
+                procedencia="EXTRAPOLADO da faixa 181-360 (a Bull não tem volume acima de 360)")
+
+
+def aplicar_cadencia_medida(faixas):
+    """Troca wa/sms/email de cada faixa pela cadência medida. Devolve as faixas e o resumo para a planilha."""
+    resumo = []
+    for f in faixas:
+        cm = cadencia_medida(f["nome"])
+        resumo.append(dict(nome=f["nome"], antes=(f["wa"], f["sms"], f["email"]),
+                           depois=(cm["wa"], cm["sms"], cm["email"]),
+                           cpr_sms=cm["linha"]["cpr_sms"], cpr_wa=cm["linha"]["cpr_wa"],
+                           procedencia=cm["procedencia"]))
+        f["wa"], f["sms"], f["email"] = cm["wa"], cm["sms"], cm["email"]
+    return faixas, resumo
+
+
 def carregar_faixas(caminho, padrao):
     """Lê as faixas de um JSON. Campos de cadência ausentes herdam o contrato.
 
@@ -1447,7 +1509,7 @@ FICHA_LINHAS = (
 
 def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=None,
              escada=None, curva=None, torn=None, premio=None, repac=None, proj=None,
-             arq=None):
+             arq=None, cad=None):
     L = []
     A = L.append
     sec = iter(range(1, 20))
@@ -1988,6 +2050,29 @@ def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=No
           f"{br(P['rateio_teto'] * P['compart'])} por mês, qualquer que seja a base. É o único "
           "ganho de escala do modelo; bot, telecom, mensageria e assento não diluem. Desconto "
           "por volume acima do que esta tabela mostra é margem entregue.")
+    if cad:
+        A("")
+        S("Cadência de texto por faixa — medida, não premissa")
+        A("")
+        A("A cadência de cada faixa veio da operação da Bull (06/10 a 15/12/2026): o canal entra onde o acordo direto "
+          "já paga a mensagem (custo por R$ 1 pago até R$ 1,00), na dose que a Bull praticou. As elasticidades de corte "
+          "ficam **desligadas**: a recuperação informada pelo credor não é reduzida por usarmos menos texto.")
+        A("")
+        A("| Faixa | WhatsApp ativo | RCS | E-mail | Antes (WA · RCS · e-mail) | Custo por R$ pago: RCS/SMS | "
+          "WhatsApp | Procedência |")
+        A("|---|--:|--:|--:|---|--:|--:|---|")
+        cp = lambda v: "sem pagamento" if v is None else f"R$ {num(v, 2)}"
+        for r in cad:
+            a_, d_ = r["antes"], r["depois"]
+            A(f"| {r['nome']} | {num(d_[0], 1)} | {num(d_[1], 1)} | {num(d_[2], 1)} | "
+              f"{num(a_[0], 1)} · {num(a_[1], 1)} · {num(a_[2], 1)} | {cp(r['cpr_sms'])} | {cp(r['cpr_wa'])} | "
+              f"{r['procedencia']} |")
+        A("")
+        A("> ⚠️ É **atribuição**, não efeito: mede quem recebeu e fechou pelo WhatsApp em até 24 h. Pagamento pelo "
+          "canal do credor depois de receber texto (41% dos acordos de quem recebeu texto na Bull em out/26) não "
+          "entra, e só um grupo sem mensagem mede. Medido em consignado CLT; outra carteira é transplante. RCS com "
+          "6 dias de dado. E-mail sai porque não traz resposta; na operação ele não custa nada e pode seguir como "
+          "presença.")
     if arq and arq["recuperado"] <= 0:
         A("")
         S("Jeitos de cobrar — 100% fixo, híbrido e 100% variável")
@@ -2824,6 +2909,8 @@ def main():
                          "fica declarado e FORA da conta")
     ap.add_argument("--curva", action="store_true",
                     help="tabela de preço por volume a margem alvo constante")
+    ap.add_argument("--cadencia-medida", action="store_true",
+                    help="troca WhatsApp/RCS/e-mail de cada faixa pela cadência medida na Bull (exige --faixas)")
     ap.add_argument("--arquetipos", action="store_true",
                     help="100%% fixo, híbrido e 100%% variável a partir do preço do motor")
     ap.add_argument("--fixo-pct", type=float, default=50,
@@ -2882,6 +2969,13 @@ def main():
     faixas = None
     if a.faixas:
         faixas = carregar_faixas(a.faixas, dict(regua=a.regua, wa=a.wa, sms=a.sms, email=a.email))
+    cad = None
+    if a.cadencia_medida:
+        if not faixas:
+            raise SystemExit("⛔ --cadencia-medida precisa de --faixas: a cadência medida é por faixa de atraso")
+        faixas, cad = aplicar_cadencia_medida(faixas)
+        # a cadência medida já é a dose que produziu o retorno: nada de perda por "corte" sobre a do contrato
+        a.elast_wa = a.elast_sms = a.elast_email = 0.0
     c = calcular(a.cpfs, a.regua, a.wa, a.sms, a.email, a.telefones, a.realizacao, a.preco,
                  alvo=(a.alvo / 100 if a.alvo is not None else None),
                  receita_base=a.receita_base, setup=a.setup, setup_meses=a.setup_meses,
@@ -2962,7 +3056,8 @@ def main():
         arq = arquetipos(c, a.fixo_pct / 100, a.upside_hibrido / 100,
                          a.upside_variavel / 100) if a.arquetipos else None
         md = planilha(c, a.recuperacao, a.fee_variavel, a.cliente, cenarios=cen, escada=esc,
-                      curva=curva, torn=torn, premio=prem, repac=rep, proj=proj, arq=arq)
+                      curva=curva, torn=torn, premio=prem, repac=rep, proj=proj, arq=arq,
+                      cad=cad)
         rotulo = "planilha"
     if a.saida:
         open(a.saida, "w", encoding="utf-8").write(md + "\n")

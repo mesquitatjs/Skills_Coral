@@ -97,6 +97,15 @@ credor.**
 ⚠️ A **meta é a observada, nunca a declarada**. Meta declarada infla o variável no papel e, num
 modelo com gatilho, crava o ajuste no piso todo mês.
 
+**Cadência de texto medida por faixa** (`--cadencia-medida`, desde 16/12/2026; exige `--faixas`). Troca WhatsApp,
+RCS e e-mail de cada faixa pela cadência medida na Bull: o canal entra onde o acordo direto já paga a mensagem
+(custo por R$ 1 pago até R$ 1,00), na dose que a Bull praticou. Hoje dá WhatsApp ativo em todas as faixas (1,4 por
+CPF/mês em 01-30 caindo a 1,0 em 181-360), RCS só em 01-30 (6,2) e e-mail em nenhuma. A faixa é lida do nome
+(`<30`, `01-30`, `211-360`, `>360`); acima de 360 a cadência é extrapolada e a planilha diz. As elasticidades de corte
+ficam desligadas nesse modo. É **atribuição** medida em consignado CLT: escreva isso na planilha e não leve como
+garantia ao cliente. Tabela e regra em `CADENCIA_MEDIDA` no `ucc_calc.py`; fonte em
+`projetos_coral/comercial/INVENTARIO_Dados_Canais_Texto.md` §4.
+
 ⚠️ As elasticidades do corte de cadência (WhatsApp 3,0% · SMS 1,0% · e-mail 0,2% da recuperação
 por toque removido) são **premissa**, não medição nossa — ajuste com `--elast-wa` e afins se o
 credor tiver número próprio, e diga na planilha que é premissa.
