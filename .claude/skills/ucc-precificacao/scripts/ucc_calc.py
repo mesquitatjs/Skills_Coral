@@ -1509,7 +1509,7 @@ FICHA_LINHAS = (
 
 def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=None,
              escada=None, curva=None, torn=None, premio=None, repac=None, proj=None,
-             arq=None, cad=None):
+             arq=None, cad=None, dois=None):
     L = []
     A = L.append
     sec = iter(range(1, 20))
@@ -1521,6 +1521,40 @@ def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=No
     A(f"> Cálculo determinístico por `ucc_calc.py`; parâmetros espelham "
       f"`UCC_Modelo_Remuneracao.md` (calibração 10/09/2026).")
     A("")
+    if dois:
+        S("Os dois cenários de cadência")
+        A("")
+        fx, md = dois["fixo"], dois["medida"]
+        w, r, e = dois["cad_fixa"]
+        msg = lambda c: sum(v for n, v, _ in c["linhas"] if n in ("WhatsApp", "SMS", "E-mail"))
+        cm = dois["cad_m"]
+        was = sorted({x["depois"][0] for x in cm})
+        rcs = [x["nome"] for x in cm if x["depois"][1] > 0]
+        A(f"Sempre os dois, lado a lado. **Fixo:** WhatsApp {num(w, 1)} · RCS {num(r, 1)} · e-mail {num(e, 1)} por "
+          f"CPF/mês, igual em todas as faixas. **Medida:** a cadência por faixa medida na Bull (WhatsApp ativo de "
+          f"{num(was[0], 1)} a {num(was[-1], 1)}; RCS só em {', '.join(rcs) if rcs else 'nenhuma faixa'}; sem e-mail). "
+          "A seção *Cadência de texto por faixa*, quando aberta, mostra faixa a faixa.")
+        A("")
+        A("| | Fixo | Medida | Diferença |")
+        A("|---|--:|--:|--:|")
+        def lin2(rot, vf, vm, f=br, pct=True):
+            d = vm - vf
+            dp = (f" ({'+' if d > 0 else '−' if d < 0 else ''}{num(abs(d / vf * 100), 1)}%)"
+                  if (pct and vf) else "")
+            A(f"| {rot} | {f(vf)} | {f(vm)} | {('+' if d > 0 else '−' if d < 0 else '')}{f(abs(d))}{dp} |")
+        lin2("Unidades", fx["uccs"], md["uccs"], f=lambda v: num(v), pct=False)
+        lin2("Mensageria/mês", msg(fx), msg(md))
+        lin2("Custo/mês", fx["custo_medido"], md["custo_medido"])
+        lin2("Preço por UCC", fx["preco"], md["preco"])
+        af, am = dois["arq_f"]["cenarios"], dois["arq_m"]["cenarios"]
+        for x, y in zip(af, am):
+            lin2(f"{x['rotulo']} (na meta)", x["na_meta"], y["na_meta"])
+        A(f"| Margem | {num(fx['margem_medido'] * 100, 1)}% | {num(md['margem_medido'] * 100, 1)}% | |")
+        A("")
+        A("> O cenário medido é **atribuição** (quem recebeu e fechou em até 24 h) e desliga a perda por corte de "
+          "cadência; o fixo usa a cadência do contrato sem corte. A diferença de preço é o que a cadência medida "
+          "economiza, não o que ela recupera a mais: o efeito indireto do texto não está em nenhum dos dois.")
+        A("")
     S("Entradas")
     A("")
     A("| Entrada | Valor |")
@@ -2969,6 +3003,9 @@ def main():
     faixas = None
     if a.faixas:
         faixas = carregar_faixas(a.faixas, dict(regua=a.regua, wa=a.wa, sms=a.sms, email=a.email))
+    import copy
+    faixas_orig = copy.deepcopy(faixas) if faixas else None
+    elast_orig = dict(wa=a.elast_wa / 100, sms=a.elast_sms / 100, email=a.elast_email / 100)
     cad = None
     if a.cadencia_medida:
         if not faixas:
@@ -2985,6 +3022,23 @@ def main():
                  maturacao=_serie(a.maturacao) or None,
                  produtos=a.produtos, entradas=_serie(a.entradas),
                  elast=dict(wa=a.elast_wa / 100, sms=a.elast_sms / 100, email=a.elast_email / 100))
+    # ── os DOIS cenários de cadência, sempre que houver faixas (Gui, 16/12/2026) ──────────────────
+    # fixo = a cadência do contrato (X envios por CPF, igual em toda faixa) · medida = CADENCIA_MEDIDA por faixa
+    dois = None
+    if faixas_orig:
+        kc = dict(alvo=(a.alvo / 100 if a.alvo is not None else None),
+                  receita_base=a.receita_base, setup=a.setup, setup_meses=a.setup_meses,
+                  pas=a.pas, pa_custo=a.pa_custo, ancora=a.ancora,
+                  compart_modelo=a.compart_modelo, captura=a.captura / 100,
+                  colchao_meses=a.colchao_meses, colchao_efic=a.colchao_efic / 100,
+                  maturacao=_serie(a.maturacao) or None, produtos=a.produtos, entradas=_serie(a.entradas))
+        base = (a.cpfs, a.regua, a.wa, a.sms, a.email, a.telefones, a.realizacao, a.preco)
+        c_f = calcular(*base, faixas=copy.deepcopy(faixas_orig), elast=elast_orig, **kc)
+        fx_m, cad_m = aplicar_cadencia_medida(copy.deepcopy(faixas_orig))
+        c_m = calcular(*base, faixas=fx_m, elast=dict(wa=0.0, sms=0.0, email=0.0), **kc)
+        ap_ = (a.fixo_pct / 100, a.upside_hibrido / 100, a.upside_variavel / 100)
+        dois = dict(fixo=c_f, medida=c_m, arq_f=arquetipos(c_f, *ap_), arq_m=arquetipos(c_m, *ap_),
+                    cad_fixa=(a.wa, a.sms, a.email), cad_m=cad_m)
     cen = None
     if not a.sem_banda:
         cen = banda(preco_base=(a.preco if a.alvo is None else None),
@@ -3057,7 +3111,7 @@ def main():
                          a.upside_variavel / 100) if a.arquetipos else None
         md = planilha(c, a.recuperacao, a.fee_variavel, a.cliente, cenarios=cen, escada=esc,
                       curva=curva, torn=torn, premio=prem, repac=rep, proj=proj, arq=arq,
-                      cad=cad)
+                      cad=cad, dois=dois)
         rotulo = "planilha"
     if a.saida:
         open(a.saida, "w", encoding="utf-8").write(md + "\n")

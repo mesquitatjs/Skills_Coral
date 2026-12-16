@@ -97,6 +97,12 @@ credor.**
 ⚠️ A **meta é a observada, nunca a declarada**. Meta declarada infla o variável no papel e, num
 modelo com gatilho, crava o ajuste no piso todo mês.
 
+⛔ **Toda cotação com faixas vai com DOIS cenários de cadência, lado a lado** (regra do Gui, 16/12/2026): o
+**fixo** (a cadência do contrato, `--wa/--sms/--email` por CPF/mês, igual em toda faixa) e o **medido** (a cadência
+por faixa da Bull, abaixo). A planilha abre com a seção *Os dois cenários de cadência* sempre que houver `--faixas`:
+unidades, mensageria, custo, preço por UCC, os três jeitos de cobrar e a margem dos dois. Não escolha um e esconda o
+outro; a proposta ao cliente também leva os dois quando houver faixas.
+
 **Cadência de texto medida por faixa** (`--cadencia-medida`, desde 16/12/2026; exige `--faixas`). Troca WhatsApp,
 RCS e e-mail de cada faixa pela cadência medida na Bull: o canal entra onde o acordo direto já paga a mensagem
 (custo por R$ 1 pago até R$ 1,00), na dose que a Bull praticou. Hoje dá WhatsApp ativo em todas as faixas (1,4 por
