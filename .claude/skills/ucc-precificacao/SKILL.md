@@ -62,10 +62,9 @@ recuperação, e a planilha lista o que ela carregaria. **Série de entradas**: 
 **Deriva o preço do custo em vez de fixá-lo** com `--alvo 20` (margem alvo em %). Com `--alvo 0`
 sai o equilíbrio exato. Cada carteira tem o seu preço, porque cada uma custa diferente.
 
-⛔ **Informe `--receita-base` com o que a Coral já fatura por mês.** O degrau tributário é da
-pessoa jurídica, não do contrato: se a Coral já passa de R$ 62.500/mês, o deal novo cai inteiro na
-faixa marginal e custa ~5,3% mais para entregar. Sem esse número, o contrato é avaliado sozinho e o
-preço sai barato demais.
+**Imposto: 6,55% sobre a nota** (ISS 2,90% + PIS 0,65% + COFINS 3,00%; CSLL e IRPJ zerados na
+nota), sem degrau, desde 16/12/2026. Os 16,33% do Lucro Presumido e o adicional de IRPJ foram
+aposentados. `--receita-base` segue aceito, mas hoje não muda o preço.
 
 ```bash
 python3 scripts/ucc_calc.py --cpfs 12000 --regua 4 --wa 1 --sms 2 \
@@ -160,9 +159,8 @@ credor tiver número próprio, e diga na planilha que é premissa.
    trocado. ⚠️ A resposta da recuperação à discagem é **transplantada** da nossa operação de voz
    (piso espontâneo 44,4%, retorno proporcional até 10 tentativas) para a recuperação observada na
    operação do credor — é a premissa de maior alavanca da seção, e vai escrita.
-14. **O tributo já é progressivo.** Acima de R$ 62.500/mês de receita (somada à `--receita-base`)
-   o adicional de IRPJ entra na conta e a carga efetiva vai de 16,33% para até 19,53%. A planilha
-   imprime a alíquota efetiva do contrato — confira se ela bate com a faixa que você esperava.
+14. **O tributo é 6,55% sobre a nota, sem degrau** (desde 16/12/2026). A planilha imprime a
+   alíquota efetiva do contrato; se aparecer outra coisa, o dict `P` saiu do que o modelo diz.
 
 ### Registre a cotação junto
 
