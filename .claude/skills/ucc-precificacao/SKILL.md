@@ -262,6 +262,25 @@ fatura = fixo_UCC + Σ_faixa ( recuperado × alíquota × (1 + ajuste) )
   15% maior dá +38% na variável, não +35%.
 - Só ofereça B com histórico de recuperação por faixa. Sem isso, não há meta defensável.
 
+**C — Os três jeitos de cobrar da planilha padrão** (`--arquetipos`, desde 16/12/2026). Partem do
+preço fixo do motor e o repartem de três jeitos: **100% fixo** · **híbrido** (`--fixo-pct`, default
+50%, e o resto vira variável com `--upside-hibrido`, default 20%) · **100% variável**
+(`--upside-variavel`, default 50%). A variável é repartida entre as faixas pelo custo de cada uma e
+vira fee sobre a recuperação informada. A planilha mostra o fee por faixa, o total na meta, o R$
+por R$ 1 recuperado e a **recuperação mínima** (fração da informada) para a receita pagar custo e
+imposto.
+
+```
+python3 scripts/ucc_calc.py --faixas faixas.json --regua 4 --wa 2 --sms 3 --email 1 \
+        --alvo 20 --arquetipos --cliente "Nome" --saida planilha.md
+```
+
+- Precisa de `--faixas` com a taxa de recuperação de cada faixa (o `meta` do JSON). Sem
+  recuperação, a seção mostra só o 100% fixo.
+- A tabela de fee é **derivada do nosso custo**; a do modelo B é a do credor. Não confundir.
+- Faixa que custa e não recupera não tem fee: a parte dela fica descoberta e a planilha avisa.
+  Fee acima de 30% também é avisado — é faixa pedindo escopo menor, não preço.
+
 ---
 
 ## Guardrails

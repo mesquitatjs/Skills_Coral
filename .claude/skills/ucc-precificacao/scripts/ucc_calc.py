@@ -1081,6 +1081,76 @@ def banda(preco_base=None, **kw):
             for chave, rot, modo, dtel, cheia in CENARIOS]
 
 
+def arquetipos(c, fixo_pct=0.50, upside_hibrido=0.20, upside_variavel=0.50):
+    """Os três jeitos de cobrar da planilha padrão de precificação (16/12/2026).
+
+    Parte do preço FIXO que o motor já calculou (custo, imposto e margem alvo dentro) e
+    reparte o mesmo valor de três jeitos:
+
+    - **100% fixo:** o credor paga o preço do motor todo mês.
+    - **Híbrido:** paga `fixo_pct` do preço como fixo; o resto vira variável, com
+      `upside_hibrido` a mais para pagar o risco que passamos a correr.
+    - **100% variável:** tudo vira variável, com `upside_variavel` a mais.
+
+    A variável é repartida entre as faixas na proporção do CUSTO de cada uma e vira
+    fee (% sobre a recuperação da faixa). É o fee que, na recuperação que o credor
+    informou, devolve exatamente o preço do 100% fixo mais o upside.
+
+    ⚠️ Não é o híbrido do §6.6 (fixo cheio + a tabela que o credor já pratica, com
+    gatilho). Aqui a tabela é DERIVADA do nosso custo. Os dois podem ir na mesma
+    proposta, mas não são a mesma conta.
+
+    ⚠️ Faixa que custa e não recupera não tem fee possível: a parte dela fica sem quem
+    pague, e o total na meta fica abaixo do 100% fixo. A função devolve essas faixas
+    em `sem_recuperacao` e o valor que fica descoberto.
+    """
+    total = c["preco"] * c["uccs"]
+    trib = c.get("trib_pct", P["tributo"])
+    custo = c["custo_medido"]
+    lf = c.get("faixas") or []
+    if lf:
+        base = [(l["nome"], l["custo"], l["recuperado_coral"]) for l in lf]
+    else:
+        base = [("carteira", custo, c.get("recuperado_coral", 0.0) or 0.0)]
+    soma_custo = sum(x[1] for x in base) or 1.0
+    rec_total = sum(x[2] for x in base)
+
+    def um(chave, rotulo, pct_fixo, upside):
+        fixo = total * pct_fixo
+        var_meta = (total - fixo) * (1 + upside)
+        linhas, descoberto = [], 0.0
+        for nome, cst, rec in base:
+            v = var_meta * cst / soma_custo
+            fee = (v / rec) if rec > 0 else None
+            if fee is None:
+                descoberto += v
+            linhas.append(dict(nome=nome, variavel=v, recuperado=rec, fee=fee))
+        cobravel = var_meta - descoberto
+        if cobravel < 1e-6:       # resíduo de ponto flutuante quando nada é cobrável
+            cobravel, descoberto = 0.0, var_meta
+        na_meta = fixo + cobravel
+        # recuperação mínima (fração da informada) para a receita pagar custo + imposto
+        precisa = custo / (1 - trib) if trib < 1 else float("inf")
+        if cobravel > 0:
+            minimo = max(0.0, (precisa - fixo) / cobravel)
+        else:
+            minimo = 0.0 if fixo >= precisa else None
+        return dict(chave=chave, rotulo=rotulo, fixo_pct=pct_fixo, upside=upside,
+                    fixo=fixo, fixo_por_ucc=fixo / c["uccs"] if c["uccs"] else 0.0,
+                    variavel_meta=var_meta, variavel_cobravel=cobravel,
+                    descoberto=descoberto, na_meta=na_meta,
+                    fee_medio=(cobravel / rec_total) if rec_total > 0 else None,
+                    por_real=(na_meta / rec_total) if rec_total > 0 else None,
+                    rec_minima=minimo, linhas=linhas)
+
+    return dict(
+        total_fixo=total, recuperado=rec_total,
+        sem_recuperacao=[n for n, cst, rec in base if rec <= 0 and cst > 0],
+        cenarios=[um("fixo", "100% fixo", 1.0, 0.0),
+                  um("hibrido", f"Híbrido {fixo_pct*100:.0f}% fixo", fixo_pct, upside_hibrido),
+                  um("variavel", "100% variável", 0.0, upside_variavel)])
+
+
 def curva_volume(tamanhos=None, **kw):
     """Preço por unidade e por CPF a margem alvo CONSTANTE, ao longo do volume.
 
@@ -1376,7 +1446,8 @@ FICHA_LINHAS = (
 
 
 def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=None,
-             escada=None, curva=None, torn=None, premio=None, repac=None, proj=None):
+             escada=None, curva=None, torn=None, premio=None, repac=None, proj=None,
+             arq=None):
     L = []
     A = L.append
     sec = iter(range(1, 20))
@@ -1917,6 +1988,66 @@ def planilha(c, recuperacao=None, fee=None, cliente="—", obs=None, cenarios=No
           f"{br(P['rateio_teto'] * P['compart'])} por mês, qualquer que seja a base. É o único "
           "ganho de escala do modelo; bot, telecom, mensageria e assento não diluem. Desconto "
           "por volume acima do que esta tabela mostra é margem entregue.")
+    if arq and arq["recuperado"] <= 0:
+        A("")
+        S("Jeitos de cobrar — 100% fixo, híbrido e 100% variável")
+        A("")
+        A(f"Só o **100% fixo** dá para montar: **{br(arq['total_fixo'])}/mês**. Híbrido e "
+          "100% variável viram fee sobre a recuperação, e esta carteira entrou sem recuperação "
+          "por faixa. Rode com `--faixas` e a taxa de recuperação do data request.")
+    elif arq:
+        A("")
+        S("Jeitos de cobrar — 100% fixo, híbrido e 100% variável")
+        A("")
+        A(f"Todos partem do mesmo preço fixo, **{br(arq['total_fixo'])}/mês**. A variável é "
+          "repartida entre as faixas pelo custo de cada uma e vira fee sobre a recuperação "
+          f"informada ({br(arq['recuperado'])}/mês). Na meta, cada cenário devolve o fixo mais "
+          "o upside; abaixo dela, devolve menos.")
+        A("")
+        A("| | " + " | ".join(x["rotulo"] for x in arq["cenarios"]) + " |")
+        A("|---|" + "--:|" * len(arq["cenarios"]))
+        def lin(rot, f):
+            A(f"| {rot} | " + " | ".join(f(x) for x in arq["cenarios"]) + " |")
+        lin("Upside sobre a parte variável", lambda x: f"{num(x['upside'] * 100)}%")
+        lin("Fixo/mês", lambda x: br(x["fixo"]))
+        lin("Fixo por UCC", lambda x: br(x["fixo_por_ucc"]))
+        lin("Variável na meta", lambda x: br(x["variavel_cobravel"]))
+        lin("**Total na meta**", lambda x: f"**{br(x['na_meta'])}**")
+        lin("Fee médio", lambda x: (num(x["fee_medio"] * 100, 2) + "%"
+                                    if x["fee_medio"] and x["variavel_meta"] > 0 else "—"))
+        lin("R$ por R$ 1 recuperado", lambda x: (f"R$ {num(x['por_real'], 3)}"
+                                                 if x["por_real"] is not None else "—"))
+        lin("Recuperação mínima p/ pagar custo e imposto",
+            lambda x: ("não depende" if x["variavel_meta"] <= 0
+                       else (f"{num(x['rec_minima'] * 100)}% da informada"
+                             if x["rec_minima"] is not None else "não paga")))
+        A("")
+        A("**Fee por faixa**")
+        A("")
+        com_var = [x for x in arq["cenarios"] if x["variavel_meta"] > 0]
+        A("| Faixa | Recuperação/mês | " + " | ".join(x["rotulo"] for x in com_var) + " |")
+        A("|---|--:|" + "--:|" * len(com_var))
+        for i, l in enumerate(com_var[0]["linhas"] if com_var else []):
+            A(f"| {l['nome']} | {br(l['recuperado'])} | " + " | ".join(
+                (num(x["linhas"][i]["fee"] * 100, 2) + "%" if x["linhas"][i]["fee"] is not None
+                 else "sem recuperação") for x in com_var) + " |")
+        if arq["sem_recuperacao"]:
+            desc = max((x["descoberto"] for x in arq["cenarios"]), default=0.0)
+            A("")
+            A("> ⚠️ **Faixa que custa e não recupera** ("
+              + ", ".join(f"**{n}**" for n in arq["sem_recuperacao"])
+              + f"): não há fee que pague a parte dela, até {br(desc)}/mês no 100% variável. "
+                "Ou sai do escopo, ou entra no fixo.")
+        altos = sorted({l["nome"] for x in com_var for l in x["linhas"]
+                        if l["fee"] is not None and l["fee"] > 0.30})
+        if altos:
+            A("")
+            A("> ⚠️ **Fee acima de 30%** em " + ", ".join(f"**{n}**" for n in altos)
+              + ". É custo de faixa que recupera pouco virando percentual. Nenhum credor paga "
+                "isso; a faixa pede escopo reduzido ou régua menor.")
+        A("")
+        A("> Esta tabela é derivada do nosso custo. É diferente do híbrido do §6.6 (fixo cheio "
+          "mais a tabela que o credor já pratica, com gatilho), que aparece na DRE.")
     if torn:
         A("")
         S("O que mais move a margem")
@@ -2693,6 +2824,14 @@ def main():
                          "fica declarado e FORA da conta")
     ap.add_argument("--curva", action="store_true",
                     help="tabela de preço por volume a margem alvo constante")
+    ap.add_argument("--arquetipos", action="store_true",
+                    help="100%% fixo, híbrido e 100%% variável a partir do preço do motor")
+    ap.add_argument("--fixo-pct", type=float, default=50,
+                    help="%% do preço que fica fixo no híbrido (default 50)")
+    ap.add_argument("--upside-hibrido", type=float, default=20,
+                    help="%% a mais sobre a parte variável do híbrido (default 20)")
+    ap.add_argument("--upside-variavel", type=float, default=50,
+                    help="%% a mais no 100%% variável (default 50)")
     ap.add_argument("--tornado", action="store_true",
                     help="ranking de quanto cada parâmetro, sozinho, move a margem")
     ap.add_argument("--premio-risco", action="store_true",
@@ -2820,8 +2959,10 @@ def main():
                             maturacao=_serie(a.maturacao) or None,
                             compart_modelo=a.compart_modelo, captura=a.captura / 100,
                             variavel_ativa=not a.sem_variavel_na_projecao)
+        arq = arquetipos(c, a.fixo_pct / 100, a.upside_hibrido / 100,
+                         a.upside_variavel / 100) if a.arquetipos else None
         md = planilha(c, a.recuperacao, a.fee_variavel, a.cliente, cenarios=cen, escada=esc,
-                      curva=curva, torn=torn, premio=prem, repac=rep, proj=proj)
+                      curva=curva, torn=torn, premio=prem, repac=rep, proj=proj, arq=arq)
         rotulo = "planilha"
     if a.saida:
         open(a.saida, "w", encoding="utf-8").write(md + "\n")
